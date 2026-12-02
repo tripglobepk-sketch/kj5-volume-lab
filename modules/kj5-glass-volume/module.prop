@@ -1,0 +1,6 @@
+id=kj5_glass_volume
+name=KJ5 Glass Volume
+version=v1.0
+versionCode=1
+author=kj5-volume-lab
+description=Liquid-glass iOS-style volume pill for the TECNO Spark 20 (KJ5). Press Action to install the HUD app, hide the HiOS volume panel and start it - everything happens live, so temporary root is enough.

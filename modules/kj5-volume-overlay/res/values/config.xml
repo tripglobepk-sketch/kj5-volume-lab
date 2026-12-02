@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Overrides for com.android.internal.R (framework-res.apk).
+
+     Both keys were verified present in this firmware's framework-res.apk:
+       config_safe_media_volume_enabled
+       config_safe_media_disable_on_volume_up
+-->
+<resources>
+
+    <!-- EU/AU hearing protection: the "high volume, press OK" dialog before the music
+         stream may pass its threshold. false = no warning, full range straight away. -->
+    <bool name="config_safe_media_volume_enabled">false</bool>
+
+    <!-- Keep the "volume up disables the safe-volume lock" behaviour consistent. -->
+    <bool name="config_safe_media_disable_on_volume_up">true</bool>
+
+</resources>

@@ -1,0 +1,6 @@
+id=kj5_volume_boost
+name=KJ5 Volume Boost
+version=v0.1
+versionCode=1
+author=kj5-volume-lab
+description=Unlocks the hidden HiOS "big volume" mode on the TECNO Spark 20 (KJ5, MT6768, HiOS 13): the volume panel gets two extra steps above the stock maximum. Props only - no files are replaced.

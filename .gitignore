@@ -1,0 +1,14 @@
+# Android / Gradle
+build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# module zips and unpacked firmware
+*.zip
+!modules/**/res.zip
+firmware/
+parts/

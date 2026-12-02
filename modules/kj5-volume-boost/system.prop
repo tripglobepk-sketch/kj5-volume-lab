@@ -1,0 +1,12 @@
+# Applied by Magisk with resetprop during post-fs-data, before SystemUI starts.
+#
+# com.transsion.systemui.volume.TrVolumeDialogImpl resolves these once, when the
+# class is loaded:
+#   TRAN_BIG_VOLUME_SUPPORT = "true".equals(getprop("persist.audio.bigvolume.enabled","false"))
+#   isBigVolumeOn()         = TRAN_BIG_VOLUME_SUPPORT && getprop("persist.audio.bigvolume.switch","false")=="true"
+#                          || TsFeatureOption.IS_BIG_VOLUME_SUPPORT
+#
+# With both set, the panel's slider gains two steps past levelMax and
+# setStreamVolume() accepts level == levelMax + 2.
+persist.audio.bigvolume.enabled=true
+persist.audio.bigvolume.switch=true

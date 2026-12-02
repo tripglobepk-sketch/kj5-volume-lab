@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Runtime resource overlay (RRO) for framework-res on the TECNO Spark 20 (KJ5).
+
+     Only plain framework bools are overridden (see res/values/config.xml); the HiOS
+     volume panel (TranSystemUI) is NOT touched, because its resources are
+     name-obfuscated per build and cannot be referenced from an overlay.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.kj5.volume.overlay"
+    android:versionCode="1"
+    android:versionName="0.1">
+
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="false"
+        android:priority="100" />
+
+    <application
+        android:hasCode="false"
+        android:label="KJ5 Volume Overlay" />
+</manifest>
