@@ -50,16 +50,29 @@ modules/kj5-glass-volume/     KernelSU module: installs the app, flips the setti
 
 `action.sh` (the Action button) does, in order:
 
-1. `pm install -r -g app/GlassVolume.apk` when the APK is newer than the install stamp
+1. `pm install -r -g app/GlassVolume.apk` — always, because CI signs every debug build
+   with a fresh key: installing over the previous build fails with
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, which leaves the old APK on the phone (the pill
+   from the previous flash, i.e. a pill that never appears). On failure the script
+   uninstalls and installs again.
 2. `appops set dev.kj5.glassvolume SYSTEM_ALERT_WINDOW allow`
 3. `appops set dev.kj5.glassvolume WRITE_SETTINGS allow` (lets the app restore the panel itself)
 4. `pm grant dev.kj5.glassvolume android.permission.POST_NOTIFICATIONS`
-5. `settings put system disable_volume_dialog 1`
-6. `am start-foreground-service -n dev.kj5.glassvolume/.HudService`, falling back to opening
-   the app if the service is refused
+
+   — 2–4 come **after** the install, since a replaced app loses its appops.
+
+5. `am start-foreground-service -n dev.kj5.glassvolume/.HudService`
+6. `settings put system disable_volume_dialog 1`, but **only** once
+   `dumpsys activity services` shows `HudService` running. Otherwise it opens the app and
+   leaves the panel alone: hiding the panel while no pill can be drawn means a volume key
+   shows nothing at all.
 
 Pressing it again stops the service and writes `disable_volume_dialog 0`. `uninstall.sh`
 does the same and removes the app.
+
+The app writes the same switch itself: `HudService` sets it once it can draw (on start and
+on the first attach), and puts the panel back in `onDestroy` or when the pill cannot be
+attached — so a key press never ends up with no volume UI at all.
 
 ## The pill
 
@@ -87,7 +100,9 @@ it never swallows a touch.
 
 On Android 12+ it also asks for `LayoutParams.setBlurBehindRadius(56)` inside a try/catch: if
 the ROM implements window blur you get a real frosted backdrop, otherwise the translucency is
-the glass. Nothing breaks either way.
+the glass. Nothing breaks either way — and the blur is applied in a second attempt at adding
+the window, so a ROM that refuses window blur costs the frosted backdrop, never the pill.
+The app's screen prints either result (`Pill window: ...`).
 
 Animation: appears with alpha 0 → configured opacity, scale 0.9 → 1 and a 6 dp slide in from
 the edge over 190 ms; hides after a configurable delay (default 2.2 s) by fading to 0.94. The
@@ -148,3 +163,24 @@ First run on the phone showed two things, both now addressed:
 Still open: blur availability (cosmetic) and whether the auto-start path for
 `am start-foreground-service` on a freshly installed package is accepted (the script falls
 back to opening the app).
+
+Round two on the phone — the pill still did not show on a key press, so three things that
+can each swallow it silently were closed:
+
+- **the APK on the phone may have been the old one.** CI builds are signed with a fresh
+  debug key on every run, so `pm install -r` refuses to install over the previous build; the
+  Action script's "only when the APK is newer" stamp then never replaced it either. Action
+  now always installs and falls back to uninstall + install, and the appops are granted
+  after the install.
+- **the frosted backdrop sat in the critical path.** `setBlurBehindRadius()` and
+  `FLAG_BLUR_BEHIND` were set on the same `LayoutParams` that were then added, inside the
+  same `try` — a ROM that refuses window blur for an overlay window made `addView()` throw,
+  and the pill was never there. The window is now added first and retried without blur if
+  the ROM refuses it.
+- **the panel was hidden even when the pill could not be drawn**, which is what "the volume
+  keys do nothing" looks like. The panel is now hidden only while the service runs and can
+  draw, and `HudService` puts it back itself in `onDestroy`, or as soon as `attach()` fails.
+
+The app's screen now prints both the last trigger (`broadcast`, `settings`, `poll` or
+`preview`) and the window result: `Pill window: none` means the window went on the screen,
+anything else is the reason it was refused.

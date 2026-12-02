@@ -70,6 +70,12 @@ public class HudService extends Service {
     /** Shown on the app's screen, so a silent trigger can be diagnosed on the phone. */
     static volatile String lastTrigger = "nothing yet";
 
+    /** Why the pill could not be put on the screen, shown on the app's screen too. */
+    static volatile String lastError = "not attached yet";
+
+    /** The switch SystemUI's VolumeDialogControllerImpl watches to hide the HiOS panel. */
+    private static final String PANEL_KEY = "disable_volume_dialog";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final int[] polled = new int[POLL_STREAMS.length];
 
@@ -181,12 +187,18 @@ public class HudService extends Service {
 
         rememberLevels();
         handler.postDelayed(pollTask, POLL_MS);
+
+        // While this service runs the pill is the volume UI, so the HiOS panel is kept
+        // out of the way - but only once the pill is actually allowed to draw.
+        if (Settings.canDrawOverlays(this)) {
+            ensurePanel(true);
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         try {
-            startForeground(NOTIFICATION_ID, buildNotification());
+            startForeground(NOTIFICATION_ID, buildNotification("Liquid-glass volume pill is running"));
         } catch (Throwable ignored) {
             // running without a foreground notification is still better than crashing
         }
@@ -222,6 +234,9 @@ public class HudService extends Service {
         } catch (Throwable ignored) {
         }
         detach();
+        // Never leave the phone without a volume UI: the service is going away, so the
+        // HiOS panel comes back.
+        ensurePanel(false);
         super.onDestroy();
     }
 
@@ -348,8 +363,31 @@ public class HudService extends Service {
             return true;
         }
         if (!Settings.canDrawOverlays(this)) {
+            lastError = "no \"display over other apps\" permission";
             return false;
         }
+        boolean blur = Build.VERSION.SDK_INT >= 31 && Prefs.blurBehind(this);
+        if (addWindow(blur)) {
+            return true;
+        }
+        if (blur) {
+            // The frosted backdrop is cosmetic. A ROM that refuses window blur must not
+            // cost the whole pill, so try once more without it.
+            detach();
+            if (addWindow(false)) {
+                lastError = "blur refused by this ROM - pill drawn without it";
+                return true;
+            }
+        }
+        detach();
+        return false;
+    }
+
+    /**
+     * Adds the pill's window. Everything is inside one try/catch: the caller treats a
+     * failure as "the pill is not on the screen" and can retry without blur.
+     */
+    private boolean addWindow(boolean blur) {
         try {
             hud = new GlassView(this);
             hud.setCallback(new GlassView.OnFractionChange() {
@@ -374,12 +412,9 @@ public class HudService extends Service {
             });
 
             int pad = dp(7);
-            int width = dp(Prefs.widthDp(this)) + pad * 2;
-            int height = dp(Prefs.heightDp(this)) + pad * 2;
-
             params = new WindowManager.LayoutParams(
-                    width,
-                    height,
+                    dp(Prefs.widthDp(this)) + pad * 2,
+                    dp(Prefs.heightDp(this)) + pad * 2,
                     Build.VERSION.SDK_INT >= 26
                             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                             : WindowManager.LayoutParams.TYPE_PHONE,
@@ -392,25 +427,42 @@ public class HudService extends Service {
             params.x = dp(Prefs.edgeDp(this));
             params.y = dp(Prefs.centerOffsetDp(this));
 
-            if (Build.VERSION.SDK_INT >= 31 && Prefs.blurBehind(this)) {
-                try {
-                    params.setBlurBehindRadius(56);
-                    params.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-                } catch (Throwable ignored) {
-                    // no blur on this device: the translucent glass still reads as glass
-                }
+            if (blur) {
+                params.setBlurBehindRadius(56);
+                params.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
             }
 
             windowManager.addView(hud, params);
             hud.setVisibility(View.INVISIBLE);
             hud.setAlpha(0f);
             attached = true;
+            lastError = "none";
             return true;
         } catch (Throwable t) {
+            lastError = "window refused: " + t;
             hud = null;
             params = null;
             attached = false;
             return false;
+        }
+    }
+
+    /**
+     * Writes the switch SystemUI watches (see docs/glass-volume-ui.md), but only while it
+     * can be written and only when it actually differs: a key press must not cost a
+     * settings write every time, and a phone without WRITE_SETTINGS still works.
+     */
+    private void ensurePanel(boolean hidden) {
+        try {
+            if (!Settings.System.canWrite(this)) {
+                return;
+            }
+            int value = Settings.System.getInt(getContentResolver(), PANEL_KEY, 0);
+            if ((value != 0) == hidden) {
+                return;
+            }
+            Settings.System.putInt(getContentResolver(), PANEL_KEY, hidden ? 1 : 0);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -446,6 +498,9 @@ public class HudService extends Service {
 
     private void showHud(int level) {
         if (!attach()) {
+            // No pill means no volume UI at all while the HiOS panel is hidden, so put
+            // the panel back and say why on the notification.
+            ensurePanel(false);
             askForOverlayPermission();
             return;
         }
@@ -508,9 +563,9 @@ public class HudService extends Service {
     // ---------------------------------------------------------------- notification
 
     /**
-     * The keys did reach us but there is no floating-window permission, so the pill cannot be
-     * added. Say so on the notification instead of failing silently - that is the only case
-     * where a key press shows nothing at all.
+     * The keys did reach us but the pill could not be put on the screen. Say so on the
+     * notification instead of failing silently - the HiOS panel has just been restored,
+     * so a key press still shows something.
      */
     private void askForOverlayPermission() {
         if (warned) {
@@ -522,25 +577,17 @@ public class HudService extends Service {
             if (nm == null) {
                 return;
             }
-            Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
-            builder.setSmallIcon(android.R.drawable.ic_lock_silent_mode_off);
-            builder.setContentTitle("Glass Volume");
-            builder.setContentText("Grant \"display over other apps\" to show the pill");
-            builder.setOngoing(true);
-            builder.setShowWhen(false);
-            builder.setContentIntent(PendingIntent.getActivity(this, 0,
-                    new Intent(this, MainActivity.class),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-            nm.notify(NOTIFICATION_ID, builder.build());
+            nm.notify(NOTIFICATION_ID,
+                    buildNotification("Grant \"display over other apps\" to show the pill"));
         } catch (Throwable ignored) {
         }
     }
 
-    private Notification buildNotification() {
+    private Notification buildNotification(String text) {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
         builder.setSmallIcon(android.R.drawable.ic_lock_silent_mode_off);
         builder.setContentTitle("Glass Volume");
-        builder.setContentText("Liquid-glass volume pill is running");
+        builder.setContentText(text);
         builder.setOngoing(true);
         builder.setShowWhen(false);
         builder.setContentIntent(PendingIntent.getActivity(this, 0,

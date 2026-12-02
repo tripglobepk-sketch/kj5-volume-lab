@@ -1,8 +1,11 @@
 package dev.kj5.glassvolume;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +18,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * Setup screen. Everything is built in code - the app ships without a single resource file,
@@ -25,6 +29,10 @@ public class MainActivity extends Activity {
     private interface ValueSink {
         void apply(int value);
     }
+
+    /** The note in the repo: how the phone reaches whoever fixes the pill. */
+    private static final String DOC_URL =
+            "https://github.com/tripglobepk-sketch/kj5-volume-lab/blob/main/docs/phone-access.md";
 
     private float density;
     private TextView status;
@@ -155,6 +163,24 @@ public class MainActivity extends Activity {
                     }
                 }));
 
+        root.addView(button("Copy the diagnosis report", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyReport();
+            }
+        }));
+
+        root.addView(button("How to give the agent access to this phone",
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DOC_URL)));
+                } catch (Throwable ignored) {
+                }
+            }
+        }));
+
         root.addView(button("Preview the pill", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -217,7 +243,8 @@ public class MainActivity extends Activity {
                 + "\nHiOS panel: "
                 + (Settings.System.getInt(getContentResolver(), "disable_volume_dialog", 0) != 0
                 ? "replaced" : "still default")
-                + "\nLast volume trigger: " + HudService.lastTrigger);
+                + "\nLast volume trigger: " + HudService.lastTrigger
+                + "\nPill window: " + HudService.lastError);
         if (side != null) {
             side.setText("Side: " + (Prefs.sideLeft(this) ? "left" : "right") + " - tap to switch");
         }
@@ -234,6 +261,72 @@ public class MainActivity extends Activity {
                 return;
             }
             Settings.System.putInt(getContentResolver(), "disable_volume_dialog", hidden ? 1 : 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Everything that helps a pill that does not appear, in one block that can be pasted into
+     * the chat: permissions, the panel switch, the last trigger, the window result and the
+     * levels the poller watches. A plain app can read all of it, so this needs no root -
+     * docs/phone-access.md says what else to run.
+     */
+    private String diagnostics() {
+        StringBuilder sb = new StringBuilder("Glass Volume diagnostics\n");
+        sb.append("android ").append(Build.VERSION.RELEASE)
+                .append(" (sdk ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("device ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(", build ").append(Build.DISPLAY).append('\n');
+        sb.append("screen ").append(getResources().getDisplayMetrics().widthPixels)
+                .append('x').append(getResources().getDisplayMetrics().heightPixels)
+                .append(" @").append(density).append('\n');
+        sb.append("floating window ")
+                .append(Settings.canDrawOverlays(this) ? "granted" : "NOT granted").append('\n');
+        sb.append("change system settings ")
+                .append(Settings.System.canWrite(this) ? "yes" : "no").append('\n');
+        sb.append("disable_volume_dialog ").append(setting("disable_volume_dialog")).append('\n');
+        sb.append("last trigger ").append(HudService.lastTrigger).append('\n');
+        sb.append("pill window ").append(HudService.lastError).append('\n');
+
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (audio == null) {
+            return sb.toString();
+        }
+        int[] streams = {
+                AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING,
+                AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_ALARM,
+                AudioManager.STREAM_VOICE_CALL, AudioManager.STREAM_SYSTEM
+        };
+        for (int stream : streams) {
+            try {
+                sb.append("stream ").append(stream).append(' ')
+                        .append(audio.getStreamVolume(stream)).append('/')
+                        .append(audio.getStreamMaxVolume(stream)).append('\n');
+            } catch (Throwable ignored) {
+                // a stream this build does not have
+            }
+        }
+        return sb.toString();
+    }
+
+    private String setting(String key) {
+        try {
+            return String.valueOf(Settings.System.getInt(getContentResolver(), key, 0));
+        } catch (Throwable t) {
+            return "unreadable";
+        }
+    }
+
+    private void copyReport() {
+        try {
+            ClipboardManager clipboard =
+                    (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(
+                        ClipData.newPlainText("Glass Volume", diagnostics()));
+            }
+            Toast.makeText(this, "Diagnosis copied - paste it into the chat",
+                    Toast.LENGTH_LONG).show();
         } catch (Throwable ignored) {
         }
     }
