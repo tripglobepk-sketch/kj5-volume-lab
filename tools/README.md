@@ -16,6 +16,27 @@ python3 lpunpack_mtk.py unpack super.img parts/ system_a vendor_a   # or a subse
 Output is raw partition images: erofs on this device (system, system_ext, product,
 vendor, tr_product, tr_preload) and ext4 for the tiny `tr_*` ones.
 
+## `phone_bridge.py`
+
+One shell command per HTTP request, standard library only, bound to `127.0.0.1` — the way the
+chat reaches the phone when the code alone cannot answer ("does the pill appear?"). In Termux:
+
+```bash
+BRIDGE_KEY=$(openssl rand -hex 24) BRIDGE_ROOT=su python3 phone_bridge.py
+cloudflared tunnel --url http://127.0.0.1:8765          # second session
+```
+
+`BRIDGE_ROOT=su` runs every command through KernelSU's `su` (that is what `logcat`,
+`dumpsys`, `settings put` need); `BRIDGE_ROOT=sh` works without root but most of those are
+then refused. Add `https://<tunnel>.trycloudflare.com/openapi.json` in FreeMilk's Integrations
+tab (web API, header `X-Api-Key`) and the chat can call `POST /sh` with `{"cmd": "..."}`.
+
+That URL is a root shell on the internet: keep the key random, kill `cloudflared` afterwards.
+[docs/phone-access.md](../docs/phone-access.md) has the whole range of options, from pasting
+a few lines to this bridge. The app's **Copy the diagnosis report** button collects what a
+plain app can read (permissions, the panel switch, the last trigger, the window result, every
+stream level) — no root needed.
+
 ## Reading what comes out
 
 ```bash

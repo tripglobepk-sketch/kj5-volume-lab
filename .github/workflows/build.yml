@@ -56,6 +56,10 @@ jobs:
           ( cd "$MOD" && zip -q -r "$GITHUB_WORKSPACE/KJ5_GlassVolume_ksu.zip" . )
           unzip -l "$GITHUB_WORKSPACE/KJ5_GlassVolume_ksu.zip"
 
+      # ---- the WiFi bridge app -------------------------------------------------
+      - name: Build Phone Bridge app
+        run: gradle -p apps/bridge assembleDebug --no-daemon --console=plain
+
       # ---- RRO overlay (aapt2 only, no Gradle project) ------------------------
       - name: Build framework overlay
         run: |
@@ -83,5 +87,6 @@ jobs:
           path: |
             KJ5_GlassVolume_ksu.zip
             apps/glassvolume/app/build/outputs/apk/debug/app-debug.apk
+            apps/bridge/app/build/outputs/apk/debug/app-debug.apk
             xposed/kj5-volume-hooks/app/build/outputs/apk/debug/app-debug.apk
             overlay-out/overlay-unsigned.apk

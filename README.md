@@ -21,16 +21,21 @@ TranSystemUI `13.0.5.063`, `ro.build.version.sdk=33`).
 | Hidden mode | "Big volume" — two steps **above** max, gated by `persist.audio.bigvolume.enabled` + `persist.audio.bigvolume.switch` (both default `false`) |
 
 Details: [docs/rom.md](docs/rom.md) (the package), [docs/volume-stack.md](docs/volume-stack.md)
-(audio + curves), [docs/volume-ui.md](docs/volume-ui.md) (the panel and its hooks).
+(audio + curves), [docs/volume-ui.md](docs/volume-ui.md) (the panel and its hooks), and
+[docs/phone-access.md](docs/phone-access.md) (how the phone reaches whoever fixes the pill:
+pasted lines, a shell bridge, or adb).
 
 ## What is in here
 
 ```
 docs/            inspection notes (ROM layout, audio stack, panel UI, glass HUD design)
+                 + phone-access.md — how the phone reaches whoever fixes the pill
 tools/           lpunpack_mtk.py — pure-Python sparse + MTK logical-partition unpacker
                  (this is what actually pulled system/vendor/product out of super.img)
+                 phone_bridge.py — one shell command per HTTP request, for live debugging
 apps/
   glassvolume/         the liquid-glass volume pill (plain Java, no resources, no deps)
+  bridge/              Phone Bridge: a WiFi shell bridge for the chat (token, su, OpenAPI)
 modules/
   kj5-glass-volume/    KernelSU module: installs the pill, hides the HiOS panel, Action
                        button toggles it — live, works with temporary root
@@ -54,10 +59,27 @@ settings observer alone do not always fire: `VOLUME_CHANGED_ACTION`, a `ContentO
 screen shows which one produced the last trigger.
 
 - Flash `KJ5_GlassVolume_ksu.zip` (CI artifact) in KernelSU, press **Action**.
-- Action installs the app, grants the overlay appop, hides the HiOS panel, starts the pill.
-  Press again to go back. No reboot at any point — temporary root is enough.
+- Action installs the app (always — CI signs each build with a fresh key), grants the overlay
+  appop, starts the pill and only then hides the HiOS panel. Press again to go back. No reboot
+  at any point — temporary root is enough.
 - The setting and the installed app both survive a reboot, so the pill keeps working after
   root is gone.
+
+The HiOS panel is hidden only while the pill can actually be drawn: `HudService` writes the
+switch when it can draw and puts the panel back when it stops or cannot attach, and Action
+checks `dumpsys activity services` before writing it — so a volume key always shows either
+the pill or the HiOS panel, never nothing.
+
+## Phone Bridge (getting the agent onto the phone)
+
+`apps/bridge` is a second app: a token-protected HTTP server on the WiFi that runs one shell
+command per request through KernelSU's `su`. Install it from the same CI artifact, open it,
+grant root once, then add the base URL and OpenAPI document it shows in FreeMilk's
+Integrations tab (header `X-Api-Key` = its random token) — and the chat can read
+`logcat`/`dumpsys` and change the phone without a cable. **Copy the connection details**
+puts the three lines on the clipboard and **Test the bridge here** proves `su` works.
+Details in [docs/phone-access.md](docs/phone-access.md), code in
+[apps/bridge/README.md](apps/bridge/README.md).
 
 ## The four levers a module can pull
 
@@ -86,6 +108,10 @@ hooks or an APK repack.
 - [x] Magisk module v0.1 (props)
 - [x] Vertical liquid-glass pill app + KernelSU module (builds green in CI; `disable_volume_dialog`
       verified in the decompiled SystemUI)
+- [x] Phone access note + the app's **Copy the diagnosis report** / **How to give the agent
+      access to this phone** buttons (`docs/phone-access.md`, `tools/phone_bridge.py`)
+- [x] Phone Bridge app: WiFi HTTP bridge with a token, `su`, `/sh` + `/openapi.json`
+      (`apps/bridge`, built by CI into the `kj5-volume` artifact)
 - [ ] Pill checked on the phone: appear on key press (poll path), size, edge, feel
 - [ ] Generated `audio_policy_volumes.xml` with retuned curves (needs the module to ship a
       full file — see `modules/kj5-volume-boost/README.md`)
