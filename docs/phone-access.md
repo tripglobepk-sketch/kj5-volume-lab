@@ -37,26 +37,33 @@ project is shown in the chat.
 
 ## 1. The app: KJ5 Phone Bridge
 
-[`apps/bridge`](../apps/bridge) is a plain-Java app (no resources, no dependencies) that runs
-a token-protected HTTP server on the WiFi and executes one shell command per request through
-KernelSU's `su`. Install `app-debug.apk` from the CI artifact `kj5-volume`, open **Phone
-Bridge**, grant it root the first time `su` runs, and the screen shows:
+[`apps/bridge`](../apps/bridge) is one app that does the whole thing: a token-protected HTTP
+server on the phone that runs one shell command per request through KernelSU's `su`, plus its
+own **https address**, because FreeMilk only calls `https://` and the phone has no certificate
+for its address on the WiFi. The app downloads Cloudflare's `cloudflared` once, runs it as root
+from `/data/local/tmp` with a quick tunnel to `127.0.0.1:8765`, and reads the
+`https://<words>.trycloudflare.com` it prints. No Termux, no PC, nothing to type.
+
+Install `app-debug.apk` from the CI artifact `kj5-volume`, open **Phone Bridge**, grant root
+the first time `su` runs, and the screen shows:
 
 ```
-Base URL: http://192.168.1.5:8765
-OpenAPI document: http://192.168.1.5:8765/openapi.json
+Base URL (https): https://random-words-1234.trycloudflare.com
+OpenAPI document: https://random-words-1234.trycloudflare.com/openapi.json
 Token (X-Api-Key): 3f9c…
 Bridge: listening on port 8765
+LAN (a browser only): http://192.168.0.105:8765
 ```
 
-**Copy the connection details** puts those three lines on the clipboard; add them in FreeMilk's
-Integrations tab (web API). **Test the bridge here** prints `uid=0(root)` once root works, so a
-bridge that cannot run a command says so on the phone instead of in the chat. **Stop the
-bridge** closes the port, **New token** rotates the only lock on a root shell, and the checkbox
-switches between `su` and a plain `sh`.
+**Copy the connection details** puts the first three lines on the clipboard; add them in
+FreeMilk's Integrations tab (web API). **Test the bridge here** prints `uid=0(root)` once
+root works, so a bridge that cannot run a command says so on the phone instead of in the chat.
+**Stop** closes the port and kills cloudflared, **Restart** gets a new https address (the
+quick tunnel's address changes on every start), and the checkbox switches between `su` and a
+plain `sh`.
 
-Two things can still refuse it: the other device has to be on the same WiFi, and FreeMilk may
-insist on `https://` or refuse a private address — then tunnel it, as in option 2.
+The first start takes a little longer: cloudflared is downloaded once (about 35 MB) and the
+tunnel takes ~10 s to print its address.
 
 ## 2. A shell bridge in Termux: the same, without an APK
 

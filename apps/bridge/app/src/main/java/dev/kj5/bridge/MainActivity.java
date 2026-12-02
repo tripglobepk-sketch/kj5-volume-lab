@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -17,12 +19,24 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * The setup screen: the address on this WiFi, the port, the token and Start/Stop.
+ * The whole app on one screen: the https address, the token, and Start/Stop.
  *
- * Everything is built in code - the app ships without a single resource file, like the
- * volume pill next door, so nothing can fail to inflate on a themed ROM.
+ * It starts the server and the tunnel, so no Termux, no PC and nothing to copy by hand
+ * except the three lines the screen shows. Everything is built in code - the app ships
+ * without a single resource file, like the volume pill next door.
  */
 public class MainActivity extends Activity {
+
+    /** The screen follows the tunnel while it is open, so the address shows up by itself. */
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            refresh();
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     private float density;
     private TextView status;
@@ -47,9 +61,10 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("A token-protected HTTP bridge on this WiFi. It runs one shell command "
-                + "per request through KernelSU's su, so the agent that fixes the volume pill "
-                + "can read logcat and dumpsys - and change the phone - without a cable.");
+        subtitle.setText("One app for the whole bridge: an https address, a token, and a shell on "
+                + "this phone through KernelSU's su. Cloudflared is downloaded once, run as "
+                + "root and tunnelled to the local server, so the address it gives works from "
+                + "a chat that only calls https - no Termux, no PC.");
         subtitle.setPadding(0, dp(8), 0, dp(14));
         root.addView(subtitle);
 
@@ -58,7 +73,7 @@ public class MainActivity extends Activity {
         status.setTextIsSelectable(true);
         root.addView(status);
 
-        root.addView(button("Start the bridge", new View.OnClickListener() {
+        root.addView(button("Start (server + https address)", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startService(new Intent(MainActivity.this, BridgeService.class));
@@ -66,7 +81,7 @@ public class MainActivity extends Activity {
             }
         }));
 
-        root.addView(button("Stop the bridge", new View.OnClickListener() {
+        root.addView(button("Stop", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 stopService(new Intent(MainActivity.this, BridgeService.class));
@@ -81,13 +96,10 @@ public class MainActivity extends Activity {
             }
         }));
 
-        root.addView(button("New token (restart the bridge)", new View.OnClickListener() {
+        root.addView(button("Restart (a new https address)", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Prefs.setToken(MainActivity.this, Prefs.newToken());
-                stopService(new Intent(MainActivity.this, BridgeService.class));
-                startService(new Intent(MainActivity.this, BridgeService.class));
-                copyBlock();
+                restart();
             }
         }));
 
@@ -98,9 +110,7 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 Prefs.setRoot(MainActivity.this, isChecked);
-                stopService(new Intent(MainActivity.this, BridgeService.class));
-                startService(new Intent(MainActivity.this, BridgeService.class));
-                refresh();
+                restart();
             }
         });
         root.addView(rootBox);
@@ -115,19 +125,17 @@ public class MainActivity extends Activity {
         output = new TextView(this);
         output.setPadding(0, dp(12), 0, 0);
         output.setTextIsSelectable(true);
-        if (Build.VERSION.SDK_INT >= 12) {
-            output.setTextSize(12f);
-        }
         root.addView(output);
 
         TextView footer = new TextView(this);
         footer.setPadding(0, dp(18), 0, 0);
-        footer.setText("Add it in FreeMilk's Integrations tab: web API, the base URL and the "
-                + "OpenAPI document from this screen, header X-Api-Key = the token. It only "
-                + "works on the WiFi this phone is on - and the token is the only lock, so "
-                + "press \"New token\" when you are done and stop the bridge afterwards.\n\n"
-                + "KernelSU asks for root the first time su is used; grant it to \"Phone "
-                + "Bridge\" and the checkbox above does the rest.");
+        footer.setText("In FreeMilk's Integrations tab: web API, the https base URL and its "
+                + "/openapi.json from this screen, header X-Api-Key = the token. The quick "
+                + "tunnel's address is new on every start, so add it again after Restart; the "
+                + "LAN line is only for a browser on the same WiFi.\n\n"
+                + "KernelSU asks for root the first time su is used - grant it to \"Phone "
+                + "Bridge\". Without root the bridge still answers, but logcat, dumpsys and the "
+                + "https address need it.");
         root.addView(footer);
 
         ScrollView scroll = new ScrollView(this);
@@ -142,41 +150,71 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        handler.removeCallbacks(tick);
+        handler.postDelayed(tick, 1000);
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(tick);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(tick);
+        super.onDestroy();
+    }
+
+    private void restart() {
+        stopService(new Intent(this, BridgeService.class));
+        startService(new Intent(this, BridgeService.class));
+        refresh();
     }
 
     private void refresh() {
         if (status == null) {
             return;
         }
-        String ip = Net.ip(this);
-        int port = Prefs.port(this);
-        String token = Prefs.ensureToken(this);
+        String http = "http://" + Net.ip(this) + ":" + Prefs.port(this);
         if (rootBox != null) {
             rootBox.setChecked(Prefs.root(this));
         }
-        status.setText("Base URL: http://" + ip + ":" + port
-                + "\nOpenAPI document: http://" + ip + ":" + port + "/openapi.json"
-                + "\nToken (X-Api-Key): " + token
-                + "\nBridge: " + BridgeService.state
-                + "\nCommands: " + (Prefs.root(this) ? "su (root)" : "sh (no root, limited)")
-                + "\nThis phone: " + Build.MANUFACTURER + " " + Build.MODEL
-                + ", Android " + Build.VERSION.RELEASE);
+        StringBuilder sb = new StringBuilder();
+        if (Tunnel.up()) {
+            sb.append("Base URL (https): ").append(Tunnel.url)
+                    .append("\nOpenAPI document: ").append(Tunnel.url).append("/openapi.json");
+        } else {
+            sb.append("Base URL (https): none yet - ").append(Tunnel.state);
+        }
+        status.setText(sb
+                .append("\nToken (X-Api-Key): ").append(Prefs.ensureToken(this))
+                .append("\nBridge: ").append(BridgeService.state)
+                .append("\nLAN (a browser only): ").append(http)
+                .append("\nCommands: ")
+                .append(Prefs.root(this) ? "su (root)" : "sh (no root, limited)")
+                .append("\nThis phone: ").append(Build.MANUFACTURER).append(' ')
+                .append(Build.MODEL).append(", Android ")
+                .append(Build.VERSION.RELEASE));
     }
 
     private void copyBlock() {
-        String ip = Net.ip(this);
-        int port = Prefs.port(this);
-        String block = "base URL  http://" + ip + ":" + port + "\n"
-                + "OpenAPI   http://" + ip + ":" + port + "/openapi.json\n"
+        String base = Tunnel.up()
+                ? Tunnel.url
+                : "http://" + Net.ip(this) + ":" + Prefs.port(this);
+        String block = "base URL  " + base + "\n"
+                + "OpenAPI   " + base + "/openapi.json\n"
                 + "X-Api-Key " + Prefs.ensureToken(this) + "\n";
         try {
             ClipboardManager clipboard =
                     (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (clipboard != null) {
-                clipboard.setPrimaryClip(
-                        ClipData.newPlainText("Phone Bridge", block));
+                clipboard.setPrimaryClip(ClipData.newPlainText("Phone Bridge", block));
             }
-            Toast.makeText(this, "Connection details copied", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Tunnel.up()
+                    ? "Copied the https details"
+                    : "Copied the LAN details - the chat needs the https one",
+                    Toast.LENGTH_LONG).show();
         } catch (Throwable ignored) {
         }
     }

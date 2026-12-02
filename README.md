@@ -72,13 +72,15 @@ the pill or the HiOS panel, never nothing.
 
 ## Phone Bridge (getting the agent onto the phone)
 
-`apps/bridge` is a second app: a token-protected HTTP server on the WiFi that runs one shell
-command per request through KernelSU's `su`. Install it from the same CI artifact, open it,
-grant root once, then add the base URL and OpenAPI document it shows in FreeMilk's
-Integrations tab (header `X-Api-Key` = its random token) — and the chat can read
-`logcat`/`dumpsys` and change the phone without a cable. **Copy the connection details**
-puts the three lines on the clipboard and **Test the bridge here** proves `su` works.
-Details in [docs/phone-access.md](docs/phone-access.md), code in
+`apps/bridge` is a second app and the whole bridge in one: a token-protected HTTP server on
+the phone that runs one shell command per request through KernelSU's `su`, plus its own
+**https address** — it downloads cloudflared once, runs it as root and tunnels it to the local
+server, because the chat only calls https and the phone has no certificate for its WiFi
+address. Install it from the same CI artifact, open it, grant root once, then add the base URL
+and OpenAPI document it shows in FreeMilk's Integrations tab (header `X-Api-Key` = its random
+token) — and the chat can read `logcat`/`dumpsys` and change the phone without a cable.
+**Copy the connection details** puts the three lines on the clipboard and **Test the bridge
+here** proves `su` works. Details in [docs/phone-access.md](docs/phone-access.md), code in
 [apps/bridge/README.md](apps/bridge/README.md).
 
 ## The four levers a module can pull

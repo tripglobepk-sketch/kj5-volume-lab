@@ -10,10 +10,11 @@ import android.os.Build;
 import android.os.IBinder;
 
 /**
- * Keeps the bridge alive in the background and owns the server thread.
+ * Keeps the bridge alive in the background and owns the server and the tunnel.
  *
  * A foreground service is what stops the ROM from freezing the app while nothing is on the
- * screen - the bridge is useless if it is only listening while the app is open.
+ * screen - a bridge that only listens while the app is open is useless, and the tunnel has
+ * to keep running for the https address to stay alive.
  */
 public class BridgeService extends Service {
 
@@ -43,8 +44,7 @@ public class BridgeService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         try {
-            startForeground(NOTIFICATION_ID,
-                    notification("Listening on port " + Prefs.port(this)));
+            startForeground(NOTIFICATION_ID, notification("Starting on port " + Prefs.port(this)));
         } catch (Throwable ignored) {
             // running without a foreground notification beats not running at all
         }
@@ -85,6 +85,26 @@ public class BridgeService extends Service {
         }, "bridge-state");
         reporter.setDaemon(true);
         reporter.start();
+
+        // The https address is what the chat can actually use, so it is made here, not in
+        // the activity: it has to survive the screen going off.
+        Tunnel.start(this, started.port());
+        Thread note = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (int i = 0; i < 90 && !Tunnel.up(); i++) {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                }
+                updateNotification();
+            }
+        }, "bridge-tunnel-note");
+        note.setDaemon(true);
+        note.start();
+
         return START_STICKY;
     }
 
@@ -95,6 +115,14 @@ public class BridgeService extends Service {
             server = null;
         }
         state = "stopped";
+        Thread stopper = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Tunnel.stop();
+            }
+        }, "bridge-tunnel-stop");
+        stopper.setDaemon(true);
+        stopper.start();
         super.onDestroy();
     }
 
@@ -103,13 +131,20 @@ public class BridgeService extends Service {
         return null;
     }
 
+    /** The https address once the tunnel is up, otherwise the LAN address a browser can use. */
+    private String address() {
+        if (Tunnel.up()) {
+            return Tunnel.url;
+        }
+        return Net.ip(this) + ":" + Prefs.port(this);
+    }
+
     private void updateNotification() {
         try {
             NotificationManager manager =
                     (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (manager != null) {
-                manager.notify(NOTIFICATION_ID,
-                        notification(Net.ip(this) + ":" + Prefs.port(this)));
+                manager.notify(NOTIFICATION_ID, notification(address()));
             }
         } catch (Throwable ignored) {
         }

@@ -1,32 +1,47 @@
 # Phone Bridge (app)
 
-An HTTP bridge on the phone's WiFi, for a chat that has no cable and no adb. It runs **one
-shell command per request** through KernelSU's `su`, so whoever fixes the volume pill can read
-`logcat`, `dumpsys` and `settings` — and change the phone — while sitting in a chat.
+One app that connects a chat to this phone over WiFi, with root, and without Termux or a PC:
+
+- it runs a **token-protected HTTP server** on the phone, and every request runs **one
+  shell command** through KernelSU's `su` — so `logcat`, `dumpsys` and `settings` are readable
+  and the phone is writable from the chat;
+- it makes its own **https address**: FreeMilk only calls `https://`, and a phone on a WiFi has
+  no certificate for its own address, so the app downloads Cloudflare's `cloudflared` once
+  (about 35 MB), runs it as root from `/data/local/tmp` with a quick tunnel to
+  `127.0.0.1:8765`, and reads the `https://<words>.trycloudflare.com` it prints.
 
 ```
 app/src/main/java/dev/kj5/bridge/
-  MainActivity   address, port, token, Start/Stop, "Test the bridge here"
-  BridgeService  the foreground service that owns the server thread
+  MainActivity   the https address, the token, Start/Stop, Copy, restart, "Test the bridge here"
+  BridgeService  the foreground service that owns the server and the tunnel
   HttpBridge     the server: /openapi.json, /ping, POST /sh
+  Tunnel         cloudflared: download once, run as root, read the https address
   Shell          one command through su (or sh), both streams drained, 20 000 chars kept
-  Net            the phone's address on the WiFi it is joined to
+  Net            the phone's address on the WiFi, for the LAN line and the tunnel target
+  Prefs          the port, the random token, and the su / sh switch
   OpenApi        the document served at /openapi.json
 ```
 
 ## Use
 
-1. Install `app-debug.apk` from the CI artifact `kj5-volume` (or build it, below).
-2. Open **Phone Bridge**. It starts the bridge and shows the address, the port (8765), a random
-   48-character token, and whether commands go through `su`.
-3. KernelSU asks for root the first time a command runs — grant it to **Phone Bridge**. The
-   **Test the bridge here** button proves it: it prints `uid=0(root)`.
-4. In FreeMilk: **Integrations → Add web API**, base URL `http://<address>:8765`, OpenAPI
-   document `http://<address>:8765/openapi.json`, header `X-Api-Key` = the token. **Copy the
-   connection details** puts exactly those three lines on the clipboard.
+1. Install `app-debug.apk` from the CI artifact `kj5-volume` (or `gradle assembleDebug`).
+2. Open **Phone Bridge**; it starts the server and the tunnel by itself. KernelSU asks for
+   root the first time `su` runs — grant it to **Phone Bridge**. **Test the bridge here**
+   proves it with `uid=0(root)`.
+3. Wait for `Base URL (https): https://…trycloudflare.com` (the first run downloads
+   cloudflared; the tunnel takes ~10 s after that), then **Copy the connection details** and
+   add them in FreeMilk: **Integrations → Add web API**, that base URL, its
+   `/openapi.json`, header `X-Api-Key` = the token.
 
-Both the phone and the other device have to be on the same WiFi, and the phone has to stay
-awake — the bridge runs in a foreground service, so the ROM keeps it alive.
+The address is new on every start, so add it again after **Restart** — a fixed hostname
+needs a named Cloudflare tunnel (a free account and a domain), which this app does not use.
+The LAN line (`http://192.168.0.105:8765`) still answers from a browser on the same WiFi, and
+curl works against either:
+
+```bash
+curl -s -H 'X-Api-Key: <token>' -d '{"cmd":"getprop ro.product.model"}' \
+     http://192.168.0.105:8765/sh
+```
 
 ## The two endpoints
 
@@ -37,22 +52,13 @@ awake — the bridge runs in a foreground service, so the ROM keeps it alive.
 | `POST /sh` `{"cmd":"dumpsys audio"}` | `{"code":0,"out":"…","err":""}` |
 
 `/sh` keeps the last 20 000 characters of each stream and gives up after 25 s (`code 124`).
-A token in the URL also works (`?key=…`), which is what a browser or `curl` needs:
-
-```bash
-curl -s -H 'X-Api-Key: <token>' -d '{"cmd":"getprop ro.product.model"}' \
-     http://192.168.1.5:8765/sh
-curl -s 'http://192.168.1.5:8765/ping?key=<token>'
-```
 
 ## Security
 
-The token is the only lock on a root shell: keep it random (**New token** does), only run the
-bridge on a WiFi you trust, and stop it (**Stop the bridge**) when you are done. Without a
-token the bridge answers nothing at all — an open root shell is worse than no bridge.
-
-If FreeMilk refuses a plain `http://` address (or an address on the local network), tunnel it:
-`adb`-less routes are in [docs/phone-access.md](../../docs/phone-access.md).
+The token is the only lock on a root shell: keep it random (**Restart** makes a new one only
+if the token is reset in the app; it survives a restart), only run the bridge on a WiFi you
+trust, and **Stop** it when you are done — Stop closes the port and kills cloudflared. The
+quick tunnel is a public address guarded by that token.
 
 ## Build
 
