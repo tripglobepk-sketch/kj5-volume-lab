@@ -50,6 +50,9 @@ public class HudService extends Service {
             "volume_voice", "volume_system", "volume_bluetooth_sco", "volume_accessibility"
     };
 
+    /** AudioManager hides STREAM_BLUETOOTH_SCO, but the settings key is public. */
+    private static final int STREAM_BLUETOOTH_SCO = 6;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private WindowManager windowManager;
@@ -222,7 +225,7 @@ public class HudService extends Service {
             return AudioManager.STREAM_SYSTEM;
         }
         if ("volume_bluetooth_sco".equals(key)) {
-            return AudioManager.STREAM_BLUETOOTH_SCO;
+            return STREAM_BLUETOOTH_SCO;
         }
         if ("volume_accessibility".equals(key)) {
             return AudioManager.STREAM_ACCESSIBILITY;
