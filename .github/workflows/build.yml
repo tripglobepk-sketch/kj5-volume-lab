@@ -26,7 +26,19 @@ jobs:
 
       # ---- the glass volume HUD app -------------------------------------------
       - name: Build Glass Volume app
-        run: gradle -p apps/glassvolume assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if gradle -p apps/glassvolume assembleDebug --no-daemon --console=plain \
+                  --stacktrace > /tmp/glass.log 2>&1; then
+            tail -5 /tmp/glass.log
+          else
+            echo "===== Glass Volume build failed ====="
+            grep -n -E "e: |error:|error;|What went wrong|Execution failed|Caused by:|AAPT|Android resource linking|^> Task .*FAILED|FAILURE:" \
+                /tmp/glass.log | head -60 || true
+            echo "----- tail -----"
+            tail -80 /tmp/glass.log
+            exit 1
+          fi
 
       # ---- pack it into the KernelSU module ------------------------------------
       - name: Assemble KernelSU module
