@@ -49,6 +49,12 @@ If anything goes wrong you still have volume — the keys keep working, only the
 hidden. Press Action again (or `settings put system disable_volume_dialog 0` in a root
 shell) and HiOS is back.
 
+If a key press shows nothing at all, look at the HUD app's notification: it changes to
+"Grant \"display over other apps\" to show the pill" when the key press reached the app but the
+floating-window permission is missing. Otherwise open **Glass Volume** and read
+*Last volume trigger* — it names the source that produced the pill (`broadcast`, `settings`,
+`poll` or `preview`), which tells us which path this ROM actually uses.
+
 ## Settings
 
 Open **Glass Volume** in the app drawer: floating-window permission, which side the pill sits
