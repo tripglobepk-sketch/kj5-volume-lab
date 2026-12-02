@@ -68,7 +68,8 @@ public class MainActivity extends Activity {
             }
         }));
 
-        side = button("", new View.OnClickListener() {
+        side = button("Side: " + (Prefs.sideLeft(this) ? "left" : "right") + " - tap to switch",
+                new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 Prefs.setSideLeft(MainActivity.this, !Prefs.sideLeft(MainActivity.this));
@@ -191,6 +192,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
+        refresh();
 
         if (Settings.canDrawOverlays(this)) {
             setPanelHidden(true);
