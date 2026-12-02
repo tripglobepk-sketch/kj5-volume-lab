@@ -87,6 +87,7 @@ public class HudService extends Service {
     private int holdMs = 2200;
     private float opacity = 0.96f;
     private boolean haptics = true;
+    private boolean warned;
 
     private final Runnable hideTask = new Runnable() {
         @Override
@@ -445,6 +446,7 @@ public class HudService extends Service {
 
     private void showHud(int level) {
         if (!attach()) {
+            askForOverlayPermission();
             return;
         }
         int max = Math.max(1, safeMax(stream));
@@ -504,6 +506,35 @@ public class HudService extends Service {
     }
 
     // ---------------------------------------------------------------- notification
+
+    /**
+     * The keys did reach us but there is no floating-window permission, so the pill cannot be
+     * added. Say so on the notification instead of failing silently - that is the only case
+     * where a key press shows nothing at all.
+     */
+    private void askForOverlayPermission() {
+        if (warned) {
+            return;
+        }
+        warned = true;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
+            builder.setSmallIcon(android.R.drawable.ic_lock_silent_mode_off);
+            builder.setContentTitle("Glass Volume");
+            builder.setContentText("Grant \"display over other apps\" to show the pill");
+            builder.setOngoing(true);
+            builder.setShowWhen(false);
+            builder.setContentIntent(PendingIntent.getActivity(this, 0,
+                    new Intent(this, MainActivity.class),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            nm.notify(NOTIFICATION_ID, builder.build());
+        } catch (Throwable ignored) {
+        }
+    }
 
     private Notification buildNotification() {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
