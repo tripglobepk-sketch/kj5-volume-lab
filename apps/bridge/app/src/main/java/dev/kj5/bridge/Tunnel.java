@@ -55,7 +55,9 @@ final class Tunnel {
             @Override
             public void run() {
                 try {
-                    run(app, port);
+                    // Qualified on purpose: inside this Runnable an unqualified call would
+                    // resolve to Runnable.run(), not to the method below.
+                    Tunnel.launch(app, port);
                 } catch (Throwable t) {
                     state = "refused: " + t;
                 }
@@ -66,7 +68,7 @@ final class Tunnel {
         thread.start();
     }
 
-    private static void run(Context context, int port) throws Exception {
+    private static void launch(Context context, int port) throws Exception {
         url = "";
         if (!Prefs.root(context)) {
             state = "off - the tunnel needs the root shell";
