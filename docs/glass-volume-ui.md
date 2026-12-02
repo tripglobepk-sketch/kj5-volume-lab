@@ -64,42 +64,54 @@ does the same and removes the app.
 ## The pill
 
 `GlassView` is a single custom `View`, drawn with `Canvas` primitives — no drawables, no
-layouts, no resources anywhere in the APK:
+layouts, no resources anywhere in the APK. It is a **vertical** capsule, like the iOS panel,
+not a horizontal slider:
 
 | Part | How it is drawn |
 | --- | --- |
-| body | rounded rect, vertical gradient `#66FFFFFF → #1FFFFFFF`, radius = height/2 |
-| liquid sheen | second rounded rect with a diagonal `#4DFFFFFF → transparent` gradient over the top 62 % |
-| rim | 1.1 dp stroke, `#59FFFFFF` |
-| track | 7 dp rounded bar, `#33FFFFFF` |
-| fill | rounded bar, horizontal gradient `#FFFFFFFF → #B3CDE9FF` (cool white → pale blue) |
-| knob | 14 dp radial glow + 4.4 dp white dot + 2.1 dp blue core |
-| glyph | speaker path + two arcs, 1.5 dp round caps |
+| halo | four rounded rects grown 0.85–3.4 dp, `#17000000 → #0D000000`, so the glass sits on the screen |
+| body | rounded rect, vertical gradient `#8AFFFFFF → #4DFFFFFF → #2BFFFFFF`, radius = width/2 |
+| liquid sheen | diagonal `#33FFFFFF → transparent` gradient across the upper half |
+| rim | 1 dp stroke, vertical gradient `#B8FFFFFF → #59FFFFFF → #1FFFFFFF` |
+| track | 6.5 dp vertical groove, `#2BFFFFFF`, plus a shade on its far side so it reads sunken |
+| fill | vertical bar growing **from the bottom**, `#FFFFFFFF → #F2F7FCFF → #D9E6F0FF` |
+| glow | 16 dp radial `#59FFFFFF → transparent` at the front of the fill |
+| front edge | 15 × ~4 dp white bar with rounded caps |
+| glyph | speaker path + one arc (above 16 %) + a second arc (above 55 %), crossed out when muted |
 
 Window: `TYPE_APPLICATION_OVERLAY`, `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL |
-FLAG_LAYOUT_IN_SCREEN`, bottom-centre, 62 dp tall, 300 dp wide by default. While hidden it is
-`INVISIBLE` **and** `FLAG_NOT_TOUCHABLE`, so it never swallows a touch.
+FLAG_LAYOUT_IN_SCREEN`, capsule 56 × 190 dp by default plus 7 dp of halo room, at the screen
+edge the volume keys sit on (`RIGHT | CENTER_VERTICAL` by default, a setting flips it to the
+left) and vertically centred. While hidden it is `INVISIBLE` **and** `FLAG_NOT_TOUCHABLE`, so
+it never swallows a touch.
 
-On Android 12+ it also asks for `LayoutParams.setBlurBehindRadius(48)` inside a try/catch: if
+On Android 12+ it also asks for `LayoutParams.setBlurBehindRadius(56)` inside a try/catch: if
 the ROM implements window blur you get a real frosted backdrop, otherwise the translucency is
 the glass. Nothing breaks either way.
 
-Animation: appears with alpha 0 → configured opacity and scale 0.92 → 1 over 180 ms, hides after
-a configurable delay (default 2.2 s), fill follows the finger with no easing while dragging and
-springs otherwise.
+Animation: appears with alpha 0 → configured opacity, scale 0.9 → 1 and a 6 dp slide in from
+the edge over 190 ms; hides after a configurable delay (default 2.2 s) by fading to 0.94. The
+fill follows the finger with no easing while dragging and springs otherwise. Dragging is
+**vertical**: `fraction = (trackBottom − y) / (trackBottom − trackTop)`.
 
 ## Following the volume
 
-Two independent sources, so one of them always fires:
+Three independent sources, so the pill appears even when the ROM drops one of them:
 
 1. `android.media.VOLUME_CHANGED_ACTION` (the broadcast `AudioService` sends on every change,
-   from keys, apps or the shade) carrying `EXTRA_VOLUME_STREAM_TYPE` / `EXTRA_VOLUME_STREAM_VALUE`.
+   from keys, apps or the shade) carrying `EXTRA_VOLUME_STREAM_TYPE` / `..._STREAM_VALUE`.
 2. A `ContentObserver` on the `Settings.System` keys `volume_music`, `volume_ring`,
    `volume_notification`, `volume_alarm`, `volume_voice`, `volume_system`,
    `volume_bluetooth_sco`, `volume_accessibility`.
+3. A **level poll** every 200 ms while the screen is on (`PowerManager.isInteractive()`),
+   reading the six key streams straight from `AudioManager` and comparing them with the values
+   it saw last. This is what makes the pill show up when a ROM neither broadcasts nor writes
+   the settings synchronously with a key press — nothing has to be delivered to us for the pill
+   to appear. It costs a handful of local `getStreamVolume()` calls per tick, and it stops
+   while the screen is off.
 
-Our own `setStreamVolume()` would otherwise re-enter the first path, so it sets a 450 ms
-suppression window while dragging.
+Our own `setStreamVolume()` would otherwise re-enter all three paths, so it sets a 500 ms
+suppression window and refreshes the poller's remembered levels.
 
 ## Temporary root, in practice
 
@@ -121,9 +133,18 @@ settings put system disable_volume_dialog 0
 
 ## Status / not verified yet
 
-Written and reviewed against the decompiled SystemUI and the framework APIs, but not compiled
-or run on the device yet: the APK build (CI), the first `am start-foreground-service`, and how
-the pill looks on the Spark 20's 720 × 1612 panel are all still to be checked. The two things
-most likely to need a tweak on first run are the blur availability (cosmetic) and the
-auto-start path for `am start-foreground-service` on a freshly installed package (the script
-falls back to opening the app).
+Not run on the device yet: the APK builds in CI, but the first `am start-foreground-service`
+and how the pill looks on the Spark 20's 720 × 1612 panel are still to be checked.
+
+First run on the phone showed two things, both now addressed:
+
+- the pill did not appear when the volume keys were pressed. The broadcast and the settings
+  observer alone were not enough, so the 200 ms level poll above was added — it needs nothing
+  from the ROM. The app's screen also prints the source of the last trigger
+  (`broadcast`, `settings`, `poll` or `preview`), which tells us at a glance which path works.
+- it was drawn as a horizontal slider. `GlassView` is now a vertical iOS-style capsule and
+  `HudService` places it at the screen edge instead of along the bottom.
+
+Still open: blur availability (cosmetic) and whether the auto-start path for
+`am start-foreground-service` on a freshly installed package is accepted (the script falls
+back to opening the app).

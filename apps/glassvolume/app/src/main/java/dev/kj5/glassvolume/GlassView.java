@@ -14,9 +14,12 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 /**
- * The pill itself: a translucent rounded slab with a specular top edge, a frosted track and a
- * glowing knob - the "liquid glass" look, drawn entirely with Canvas primitives so there are
- * no resources, no drawables and nothing that can fail to inflate.
+ * The pill itself: an iOS-style vertical capsule of liquid glass - frosted body, rim light,
+ * a thin sunken track, a bright white fill growing from the bottom, a glowing front edge and
+ * a speaker glyph that grows with the level (crossed out when muted).
+ *
+ * Everything is Canvas primitives, so the APK carries no resources, no drawables and nothing
+ * that can fail to inflate on a themed or modified ROM.
  */
 public class GlassView extends View {
 
@@ -24,13 +27,25 @@ public class GlassView extends View {
         void onFraction(float fraction);
     }
 
+    /** Room left inside the window for the soft halo around the capsule. */
+    private static final float PAD_DP = 7f;
+    private static final float TRACK_W_DP = 6.5f;
+    private static final float TRACK_TOP_DP = 22f;
+    private static final float GLYPH_ZONE_DP = 44f;
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF rect = new RectF();
+    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF capsule = new RectF();
+    private final RectF track = new RectF();
+    private final RectF shape = new RectF();
     private final Path glyph = new Path();
     private final float d;
 
     private Shader bodyShader;
     private Shader sheenShader;
+    private Shader rimShader;
+    private Shader glowShader;
+    private float glowAt = -1f;
 
     private float shown = 0.5f;
     private boolean dragging;
@@ -42,6 +57,8 @@ public class GlassView extends View {
         d = context.getResources().getDisplayMetrics().density;
         setClickable(true);
         setFocusable(false);
+        rimPaint.setStyle(Paint.Style.STROKE);
+        rimPaint.setStrokeWidth(dp(1f));
     }
 
     private float dp(float value) {
@@ -51,6 +68,8 @@ public class GlassView extends View {
     public void setCallback(OnFractionChange cb) {
         callback = cb;
     }
+
+    // ------------------------------------------------------------------ the fraction
 
     /** Sets the displayed fill; while dragging the value follows the finger with no easing. */
     public void setFraction(float fraction) {
@@ -93,132 +112,200 @@ public class GlassView extends View {
         invalidate();
     }
 
-    private float trackLeft() {
-        return dp(58f);
-    }
+    // ------------------------------------------------------------------ geometry
 
-    private float trackRight() {
-        return Math.max(trackLeft() + dp(24f), getWidth() - dp(26f));
+    private void measure() {
+        float pad = dp(PAD_DP);
+        capsule.set(pad, pad, getWidth() - pad, getHeight() - pad);
+        if (capsule.width() <= 0f || capsule.height() <= 0f) {
+            return;
+        }
+        float cx = capsule.centerX();
+        float half = dp(TRACK_W_DP) / 2f;
+        float top = capsule.top + dp(TRACK_TOP_DP);
+        float bottom = capsule.bottom - dp(GLYPH_ZONE_DP);
+        if (bottom - top < dp(40f)) {
+            bottom = capsule.bottom - dp(GLYPH_ZONE_DP) * 0.6f;
+        }
+        track.set(cx - half, top, cx + half, bottom);
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (w <= 0 || h <= 0) {
-            bodyShader = null;
-            sheenShader = null;
+        buildShaders();
+    }
+
+    private void buildShaders() {
+        bodyShader = null;
+        sheenShader = null;
+        rimShader = null;
+        glowShader = null;
+        glowAt = -1f;
+        if (getWidth() <= 0 || getHeight() <= 0) {
             return;
         }
-        bodyShader = new LinearGradient(0f, 0f, 0f, h,
-                new int[]{0x66FFFFFF, 0x1FFFFFFF}, null, Shader.TileMode.CLAMP);
-        sheenShader = new LinearGradient(0f, 0f, w * 0.62f, h * 0.62f,
-                new int[]{0x4DFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP);
+        measure();
+        if (capsule.width() <= 0f) {
+            return;
+        }
+        bodyShader = new LinearGradient(0f, capsule.top, 0f, capsule.bottom,
+                new int[]{0x8AFFFFFF, 0x4DFFFFFF, 0x2BFFFFFF},
+                new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
+        sheenShader = new LinearGradient(capsule.left, capsule.top,
+                capsule.left + capsule.width() * 0.9f, capsule.top + capsule.height() * 0.5f,
+                new int[]{0x33FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP);
+        rimShader = new LinearGradient(0f, capsule.top, 0f, capsule.bottom,
+                new int[]{0xB8FFFFFF, 0x59FFFFFF, 0x1FFFFFFF},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
     }
+
+    // ------------------------------------------------------------------ drawing
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth();
-        float h = getHeight();
-        if (w <= 0 || h <= 0 || bodyShader == null) {
+        if (getWidth() <= 0 || getHeight() <= 0) {
             return;
         }
-        float radius = h / 2f;
+        measure();
+        if (bodyShader == null || track.height() <= 0f) {
+            buildShaders();
+            if (bodyShader == null) {
+                return;
+            }
+        }
+        float radius = capsule.width() / 2f;
 
-        // soft halo under the slab
-        paint.setStyle(Paint.Style.FILL);
+        // soft halo: the glass sits on the screen instead of floating on it
         paint.setShader(null);
-        paint.setColor(0x14FFFFFF);
-        rect.set(dp(2f), dp(3f), w - dp(2f), h + dp(3f));
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        paint.setStyle(Paint.Style.FILL);
+        for (int i = 4; i >= 1; i--) {
+            float grow = dp(0.85f) * i;
+            paint.setColor(i >= 3 ? 0x0D000000 : (i == 2 ? 0x12000000 : 0x17000000));
+            shape.set(capsule.left - grow, capsule.top - grow,
+                    capsule.right + grow, capsule.bottom + grow);
+            canvas.drawRoundRect(shape, radius + grow, radius + grow, paint);
+        }
 
-        // glass body
-        rect.set(0f, 0f, w, h);
+        // the glass body: brighter at the top, almost clear at the bottom
         paint.setShader(bodyShader);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        canvas.drawRoundRect(capsule, radius, radius, paint);
 
-        // specular sheen across the upper half
+        // specular sheen running across the upper half
         paint.setShader(sheenShader);
-        float sheenInset = dp(2f);
-        rect.set(sheenInset, sheenInset, w - sheenInset, h * 0.62f);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        canvas.drawRoundRect(capsule, radius, radius, paint);
         paint.setShader(null);
 
-        // 1 dp rim
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(1.1f));
-        paint.setColor(0x59FFFFFF);
-        float rim = dp(0.7f);
-        rect.set(rim, rim, w - rim, h - rim);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        // 1 dp rim, lit from the top and fading into nothing at the bottom
+        rimPaint.setShader(rimShader);
+        float inset = dp(0.6f);
+        shape.set(capsule.left + inset, capsule.top + inset,
+                capsule.right - inset, capsule.bottom - inset);
+        canvas.drawRoundRect(shape, radius - inset, radius - inset, rimPaint);
+        rimPaint.setShader(null);
+
+        drawTrack(canvas);
+        drawFill(canvas);
+        drawGlyph(canvas);
+    }
+
+    private void drawTrack(Canvas canvas) {
+        float r = track.width() / 2f;
+        paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
-
-        drawSpeaker(canvas, dp(30f), h / 2f, dp(9f));
-
-        float trackHeight = dp(7f);
-        float left = trackLeft();
-        float right = trackRight();
-        float centerY = h / 2f;
-        float trackRadius = trackHeight / 2f;
-
-        rect.set(left, centerY - trackRadius, right, centerY + trackRadius);
+        paint.setColor(0x2BFFFFFF);
+        canvas.drawRoundRect(track, r, r, paint);
+        // a shade on the far side of the groove, so the track reads as sunken
+        paint.setShader(new LinearGradient(track.left, 0f, track.right, 0f,
+                new int[]{0x0A000000, 0x00000000, 0x14000000}, null, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(track, r, r, paint);
         paint.setShader(null);
-        paint.setColor(0x33FFFFFF);
-        canvas.drawRoundRect(rect, trackRadius, trackRadius, paint);
+    }
 
-        float fillWidth = (right - left) * shown;
-        if (fillWidth > 0.75f) {
-            float end = left + Math.max(fillWidth, trackHeight);
-            rect.set(left, centerY - trackRadius, end, centerY + trackRadius);
-            paint.setShader(new LinearGradient(left, 0f, end, 0f,
-                    0xFFFFFFFF, 0xB3CDE9FF, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(rect, trackRadius, trackRadius, paint);
+    private void drawFill(Canvas canvas) {
+        float knobY = track.bottom - (track.bottom - track.top) * shown;
+        float r = track.width() / 2f;
+
+        if (shown > 0.002f) {
+            shape.set(track.left, knobY, track.right, track.bottom);
+            float fr = Math.min(r, shape.height() / 2f);
+            paint.setShader(new LinearGradient(0f, shape.top, 0f, shape.bottom,
+                    new int[]{0xFFFFFFFF, 0xF2F7FCFF, 0xD9E6F0FF}, null,
+                    Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(shape, fr, fr, paint);
             paint.setShader(null);
         }
 
-        float knobX = left + (right - left) * shown;
-        paint.setShader(new RadialGradient(knobX, centerY, dp(14f),
-                0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-        canvas.drawCircle(knobX, centerY, dp(14f), paint);
+        // the light the front of the fill throws into the empty track
+        if (glowShader == null || Math.abs(glowAt - knobY) > 0.5f) {
+            glowShader = new RadialGradient(track.centerX(), knobY, dp(16f),
+                    new int[]{0x59FFFFFF, 0x14FFFFFF, 0x00FFFFFF},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+            glowAt = knobY;
+        }
+        paint.setShader(glowShader);
+        canvas.drawCircle(track.centerX(), knobY, dp(16f), paint);
         paint.setShader(null);
+
+        // the bright front edge of the fill
+        float barW = dp(15f);
+        float barH = Math.max(dp(3f), track.width() * 0.62f);
+        shape.set(track.centerX() - barW / 2f, knobY - barH / 2f,
+                track.centerX() + barW / 2f, knobY + barH / 2f);
         paint.setColor(0xFFFFFFFF);
-        canvas.drawCircle(knobX, centerY, dp(4.4f), paint);
-        paint.setColor(0x66CDE9FF);
-        canvas.drawCircle(knobX, centerY, dp(2.1f), paint);
+        canvas.drawRoundRect(shape, barH / 2f, barH / 2f, paint);
     }
 
-    private void drawSpeaker(Canvas canvas, float cx, float cy, float s) {
-        glyph.reset();
-        glyph.moveTo(cx - s * 0.95f, cy - s * 0.40f);
-        glyph.lineTo(cx - s * 0.45f, cy - s * 0.40f);
-        glyph.lineTo(cx + s * 0.18f, cy - s * 0.95f);
-        glyph.lineTo(cx + s * 0.18f, cy + s * 0.95f);
-        glyph.lineTo(cx - s * 0.45f, cy + s * 0.40f);
-        glyph.lineTo(cx - s * 0.95f, cy + s * 0.40f);
-        glyph.close();
+    private void drawGlyph(Canvas canvas) {
+        float cx = track.centerX();
+        float cy = (track.bottom + capsule.bottom) / 2f;
+        drawSpeaker(canvas, cx, cy, dp(7.5f), shown <= 0.002f);
+    }
 
+    private void drawSpeaker(Canvas canvas, float cx, float cy, float s, boolean muted) {
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xF2FFFFFF);
+        paint.setColor(muted ? 0xA6FFFFFF : 0xE6FFFFFF);
+        glyph.reset();
+        glyph.moveTo(cx - s * 0.95f, cy - s * 0.36f);
+        glyph.lineTo(cx - s * 0.42f, cy - s * 0.36f);
+        glyph.lineTo(cx + s * 0.16f, cy - s * 0.90f);
+        glyph.lineTo(cx + s * 0.16f, cy + s * 0.90f);
+        glyph.lineTo(cx - s * 0.42f, cy + s * 0.36f);
+        glyph.lineTo(cx - s * 0.95f, cy + s * 0.36f);
+        glyph.close();
         canvas.drawPath(glyph, paint);
 
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(1.5f));
+        paint.setStrokeWidth(dp(1.3f));
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setColor(0xCCFFFFFF);
-        float r1 = s * 1.05f;
-        canvas.drawArc(cx - r1, cy - r1, cx + r1, cy + r1, -50f, 100f, false, paint);
-        float r2 = s * 1.60f;
-        paint.setColor(0x66FFFFFF);
-        canvas.drawArc(cx - r2, cy - r2, cx + r2, cy + r2, -45f, 90f, false, paint);
+        if (muted) {
+            paint.setColor(0xCCFFFFFF);
+            canvas.drawLine(cx + s * 0.5f, cy - s * 0.5f, cx + s * 1.4f, cy + s * 0.5f, paint);
+            canvas.drawLine(cx + s * 1.4f, cy - s * 0.5f, cx + s * 0.5f, cy + s * 0.5f, paint);
+        } else {
+            if (shown > 0.16f) {
+                paint.setColor(0xE6FFFFFF);
+                float r1 = s * 1.05f;
+                canvas.drawArc(cx - r1, cy - r1, cx + r1, cy + r1, -52f, 104f, false, paint);
+            }
+            if (shown > 0.55f) {
+                paint.setColor(0x8CFFFFFF);
+                float r2 = s * 1.60f;
+                canvas.drawArc(cx - r2, cy - r2, cx + r2, cy + r2, -48f, 96f, false, paint);
+            }
+        }
         paint.setStrokeCap(Paint.Cap.BUTT);
         paint.setStyle(Paint.Style.FILL);
     }
 
+    // ------------------------------------------------------------------ dragging (vertical)
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        float span = Math.max(1f, trackRight() - trackLeft());
-        float fraction = (event.getX() - trackLeft()) / span;
+        float span = Math.max(1f, track.bottom - track.top);
+        float fraction = (track.bottom - event.getY()) / span;
         fraction = Math.max(0f, Math.min(1f, fraction));
 
         switch (event.getActionMasked()) {

@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -26,12 +27,16 @@ import android.view.WindowManager;
 /**
  * Draws the liquid-glass volume pill over everything else.
  *
- * It follows the framework broadcast android.media.VOLUME_CHANGED_ACTION, plus a
- * ContentObserver on Settings.System as a fallback (the keys AudioService writes per stream),
- * so it reacts to the hardware keys, the notification shade, apps and its own slider.
+ * Three independent triggers, so the pill appears even if the ROM drops one of them:
  *
- * The HiOS panel is kept out of the way by Settings.System "disable_volume_dialog" = 1,
- * which SystemUI's VolumeDialogControllerImpl reads and watches (see docs/glass-volume-ui.md).
+ *  1. the framework broadcast android.media.VOLUME_CHANGED_ACTION;
+ *  2. a ContentObserver on the Settings.System keys AudioService writes (volume_music, ...);
+ *  3. a level poll every few hundred milliseconds while the screen is on - this is the one that
+ *     survives a ROM (or a SystemUI patch) that neither broadcasts nor writes the settings
+ *     synchronously with a key press.
+ *
+ * The HiOS panel is kept out of the way by Settings.System "disable_volume_dialog" = 1, which
+ * SystemUI's VolumeDialogControllerImpl reads and watches (see docs/glass-volume-ui.md).
  */
 public class HudService extends Service {
 
@@ -53,25 +58,51 @@ public class HudService extends Service {
     /** AudioManager hides STREAM_BLUETOOTH_SCO, but the settings key is public. */
     private static final int STREAM_BLUETOOTH_SCO = 6;
 
+    /** The streams the poller watches - the ones the volume keys can move. */
+    private static final int[] POLL_STREAMS = {
+            AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING,
+            AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_ALARM,
+            AudioManager.STREAM_VOICE_CALL, AudioManager.STREAM_SYSTEM
+    };
+
+    private static final long POLL_MS = 200L;
+
+    /** Shown on the app's screen, so a silent trigger can be diagnosed on the phone. */
+    static volatile String lastTrigger = "nothing yet";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final int[] polled = new int[POLL_STREAMS.length];
 
     private WindowManager windowManager;
     private AudioManager audio;
+    private PowerManager powerManager;
     private GlassView hud;
     private WindowManager.LayoutParams params;
     private boolean attached;
+    private boolean sideLeft;
 
     private int stream = AudioManager.STREAM_MUSIC;
     private int lastLevel = -1;
     private long suppressUntil;
     private int holdMs = 2200;
-    private float opacity = 0.92f;
+    private float opacity = 0.96f;
     private boolean haptics = true;
 
     private final Runnable hideTask = new Runnable() {
         @Override
         public void run() {
             hideHud();
+        }
+    };
+
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                pollOnce();
+            } catch (Throwable ignored) {
+            }
+            handler.postDelayed(this, POLL_MS);
         }
     };
 
@@ -86,7 +117,7 @@ public class HudService extends Service {
             if (v < 0) {
                 v = safeVolume(s);
             }
-            onVolumeChanged(s, v);
+            onVolumeChanged(s, v, "broadcast");
         }
     };
 
@@ -103,7 +134,7 @@ public class HudService extends Service {
             if (s < 0) {
                 return;
             }
-            onVolumeChanged(s, safeVolume(s));
+            onVolumeChanged(s, safeVolume(s), "settings");
         }
     };
 
@@ -112,6 +143,10 @@ public class HudService extends Service {
         super.onCreate();
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+        for (int i = 0; i < polled.length; i++) {
+            polled[i] = -1;
+        }
         reload();
 
         NotificationChannel channel = new NotificationChannel(
@@ -131,7 +166,7 @@ public class HudService extends Service {
                 registerReceiver(volumeReceiver, filter);
             }
         } catch (Throwable ignored) {
-            // the ContentObserver below still drives the HUD
+            // the ContentObserver and the poller below still drive the HUD
         }
 
         for (String key : SETTING_KEYS) {
@@ -142,6 +177,9 @@ public class HudService extends Service {
                 // ignore a single unwritable key
             }
         }
+
+        rememberLevels();
+        handler.postDelayed(pollTask, POLL_MS);
     }
 
     @Override
@@ -161,7 +199,7 @@ public class HudService extends Service {
         }
         if (ACTION_PREVIEW.equals(action)) {
             detach();
-            onVolumeChanged(stream, safeVolume(stream));
+            onVolumeChanged(stream, safeVolume(stream), "preview");
         }
         return START_STICKY;
     }
@@ -192,6 +230,7 @@ public class HudService extends Service {
         holdMs = Math.max(900, Prefs.autoHideMs(this));
         opacity = Math.max(0.35f, Math.min(1f, Prefs.opacityPercent(this) / 100f));
         haptics = Prefs.haptics(this);
+        sideLeft = Prefs.sideLeft(this);
     }
 
     private int safeVolume(int s) {
@@ -199,6 +238,48 @@ public class HudService extends Service {
             return audio.getStreamVolume(s);
         } catch (Throwable t) {
             return -1;
+        }
+    }
+
+    private void rememberLevels() {
+        for (int i = 0; i < POLL_STREAMS.length; i++) {
+            int level = safeVolume(POLL_STREAMS[i]);
+            if (level >= 0) {
+                polled[i] = level;
+            }
+        }
+    }
+
+    /**
+     * Reads the levels straight from AudioManager. Nothing here depends on the ROM telling us
+     * about a key press, which is what makes the pill show up every time.
+     */
+    private void pollOnce() {
+        boolean interactive;
+        try {
+            interactive = powerManager == null || powerManager.isInteractive();
+        } catch (Throwable t) {
+            interactive = true;
+        }
+        if (!interactive) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < POLL_STREAMS.length; i++) {
+            int level = safeVolume(POLL_STREAMS[i]);
+            if (level < 0) {
+                continue;
+            }
+            int previous = polled[i];
+            polled[i] = level;
+            if (previous < 0 || previous == level) {
+                continue;
+            }
+            if (now < suppressUntil) {
+                continue; // our own setStreamVolume() echo
+            }
+            onVolumeChanged(POLL_STREAMS[i], level, "poll");
+            return;
         }
     }
 
@@ -233,7 +314,7 @@ public class HudService extends Service {
         return -1;
     }
 
-    private void onVolumeChanged(int s, int level) {
+    private void onVolumeChanged(int s, int level, String source) {
         if (level < 0) {
             return;
         }
@@ -242,7 +323,17 @@ public class HudService extends Service {
         }
         stream = s;
         lastLevel = level;
+        lastTrigger = source + ": stream " + s + " = " + level + "/"
+                + Math.max(1, safeMax(s));
         showHud(level);
+    }
+
+    private int safeMax(int s) {
+        try {
+            return audio.getStreamMaxVolume(s);
+        } catch (Throwable t) {
+            return 15;
+        }
     }
 
     // ---------------------------------------------------------------- the window
@@ -263,15 +354,16 @@ public class HudService extends Service {
             hud.setCallback(new GlassView.OnFractionChange() {
                 @Override
                 public void onFraction(float fraction) {
-                    int max = Math.max(1, audio.getStreamMaxVolume(stream));
+                    int max = Math.max(1, safeMax(stream));
                     int level = Math.round(fraction * max);
                     if (level != lastLevel) {
                         lastLevel = level;
-                        suppressUntil = System.currentTimeMillis() + 450L;
+                        suppressUntil = System.currentTimeMillis() + 500L;
                         try {
                             audio.setStreamVolume(stream, level, 0);
                         } catch (Throwable ignored) {
                         }
+                        rememberLevels();
                         if (haptics && hud != null) {
                             hud.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                         }
@@ -280,9 +372,13 @@ public class HudService extends Service {
                 }
             });
 
+            int pad = dp(7);
+            int width = dp(Prefs.widthDp(this)) + pad * 2;
+            int height = dp(Prefs.heightDp(this)) + pad * 2;
+
             params = new WindowManager.LayoutParams(
-                    dp(Prefs.widthDp(this)),
-                    dp(62),
+                    width,
+                    height,
                     Build.VERSION.SDK_INT >= 26
                             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                             : WindowManager.LayoutParams.TYPE_PHONE,
@@ -291,15 +387,16 @@ public class HudService extends Service {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSLUCENT);
-            params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            params.y = dp(Prefs.bottomDp(this));
+            params.gravity = (sideLeft ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL;
+            params.x = dp(Prefs.edgeDp(this));
+            params.y = dp(Prefs.centerOffsetDp(this));
 
             if (Build.VERSION.SDK_INT >= 31 && Prefs.blurBehind(this)) {
                 try {
-                    params.setBlurBehindRadius(48);
+                    params.setBlurBehindRadius(56);
                     params.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
                 } catch (Throwable ignored) {
-                    // no blur on this device: the translucent slab still reads as glass
+                    // no blur on this device: the translucent glass still reads as glass
                 }
             }
 
@@ -350,12 +447,13 @@ public class HudService extends Service {
         if (!attach()) {
             return;
         }
-        int max = Math.max(1, audio.getStreamMaxVolume(stream));
+        int max = Math.max(1, safeMax(stream));
+        float fraction = Math.max(0f, Math.min(1f, level / (float) max));
         boolean wasVisible = hud.getVisibility() == View.VISIBLE;
         if (wasVisible) {
-            hud.setFraction(level / (float) max);
+            hud.setFraction(fraction);
         } else {
-            hud.setFractionImmediate(level / (float) max);
+            hud.setFractionImmediate(fraction);
         }
 
         setTouchable(true);
@@ -363,14 +461,16 @@ public class HudService extends Service {
         hud.animate().cancel();
         if (!wasVisible) {
             hud.setAlpha(0f);
-            hud.setScaleX(0.92f);
-            hud.setScaleY(0.92f);
+            hud.setScaleX(0.9f);
+            hud.setScaleY(0.9f);
+            hud.setTranslationX(dp(6) * (sideLeft ? -1f : 1f));
         }
         hud.animate()
                 .alpha(opacity)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(180L)
+                .translationX(0f)
+                .setDuration(190L)
                 .start();
         hold();
     }
@@ -388,9 +488,10 @@ public class HudService extends Service {
         hud.animate().cancel();
         hud.animate()
                 .alpha(0f)
-                .scaleX(0.96f)
-                .scaleY(0.96f)
-                .setDuration(160L)
+                .scaleX(0.94f)
+                .scaleY(0.94f)
+                .translationX(dp(4) * (sideLeft ? -1f : 1f))
+                .setDuration(150L)
                 .withEndAction(new Runnable() {
                     @Override
                     public void run() {
@@ -408,7 +509,7 @@ public class HudService extends Service {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
         builder.setSmallIcon(android.R.drawable.ic_lock_silent_mode_off);
         builder.setContentTitle("Glass Volume");
-        builder.setContentText("Liquid-glass volume HUD is running");
+        builder.setContentText("Liquid-glass volume pill is running");
         builder.setOngoing(true);
         builder.setShowWhen(false);
         builder.setContentIntent(PendingIntent.getActivity(this, 0,

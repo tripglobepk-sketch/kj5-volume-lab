@@ -45,7 +45,13 @@ xposed/
 
 The HiOS panel is replaced, not restyled: `Settings.System disable_volume_dialog = 1` hides it
 live (SystemUI's `VolumeDialogControllerImpl` watches that key), and an overlay app draws an
-iOS-style translucent pill instead. Details in [docs/glass-volume-ui.md](docs/glass-volume-ui.md).
+iOS-style **vertical** liquid-glass pill at the screen edge instead — drag it up and down to
+change the volume. Details in [docs/glass-volume-ui.md](docs/glass-volume-ui.md).
+
+The pill is fed three ways, because the first run on the phone showed the broadcast and the
+settings observer alone do not always fire: `VOLUME_CHANGED_ACTION`, a `ContentObserver` on the
+`volume_*` settings keys, and a 200 ms level poll that reads `AudioManager` directly. The app's
+screen shows which one produced the last trigger.
 
 - Flash `KJ5_GlassVolume_ksu.zip` (CI artifact) in KernelSU, press **Action**.
 - Action installs the app, grants the overlay appop, hides the HiOS panel, starts the pill.
@@ -78,9 +84,9 @@ hooks or an APK repack.
 - [x] Stock ROM downloaded and unpacked (super.img → 22 logical partitions → EROFS trees)
 - [x] Volume stack and panel UI documented
 - [x] Magisk module v0.1 (props)
-- [x] Liquid-glass pill app + KernelSU module (source complete; `disable_volume_dialog` verified
-      in the decompiled SystemUI)
-- [ ] APK built and run on the device (CI build, then first-run check)
+- [x] Vertical liquid-glass pill app + KernelSU module (builds green in CI; `disable_volume_dialog`
+      verified in the decompiled SystemUI)
+- [ ] Pill checked on the phone: appear on key press (poll path), size, edge, feel
 - [ ] Generated `audio_policy_volumes.xml` with retuned curves (needs the module to ship a
       full file — see `modules/kj5-volume-boost/README.md`)
 - [ ] Overlay + Xposed APKs built and tested on the device

@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
 
     private float density;
     private TextView status;
+    private Button side;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,8 +47,8 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Liquid-glass volume pill for the TECNO Spark 20 (KJ5). It takes over "
-                + "from the HiOS volume panel while it is running.");
+        subtitle.setText("Vertical liquid-glass volume pill for the TECNO Spark 20 (KJ5). It takes "
+                + "over from the HiOS volume panel while it is running.");
         subtitle.setPadding(0, dp(8), 0, dp(14));
         root.addView(subtitle);
 
@@ -67,6 +68,16 @@ public class MainActivity extends Activity {
             }
         }));
 
+        side = button("", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Prefs.setSideLeft(MainActivity.this, !Prefs.sideLeft(MainActivity.this));
+                refresh();
+                restartHud();
+            }
+        });
+        root.addView(side);
+
         CheckBox haptics = new CheckBox(this);
         haptics.setText("Haptic tick on each step");
         haptics.setChecked(Prefs.haptics(this));
@@ -85,11 +96,12 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 Prefs.setBlurBehind(MainActivity.this, isChecked);
+                restartHud();
             }
         });
         root.addView(blur);
 
-        root.addView(slider("Width", 200, 340, Prefs.widthDp(this), " dp",
+        root.addView(slider("Width", 44, 84, Prefs.widthDp(this), " dp",
                 new ValueSink() {
                     @Override
                     public void apply(int value) {
@@ -98,11 +110,29 @@ public class MainActivity extends Activity {
                     }
                 }));
 
-        root.addView(slider("Bottom offset", 40, 260, Prefs.bottomDp(this), " dp",
+        root.addView(slider("Height", 130, 300, Prefs.heightDp(this), " dp",
                 new ValueSink() {
                     @Override
                     public void apply(int value) {
-                        Prefs.setBottomDp(MainActivity.this, value);
+                        Prefs.setHeightDp(MainActivity.this, value);
+                        restartHud();
+                    }
+                }));
+
+        root.addView(slider("Distance from the edge", 0, 40, Prefs.edgeDp(this), " dp",
+                new ValueSink() {
+                    @Override
+                    public void apply(int value) {
+                        Prefs.setEdgeDp(MainActivity.this, value);
+                        restartHud();
+                    }
+                }));
+
+        root.addView(slider("Vertical offset", -200, 200, Prefs.centerOffsetDp(this), " dp",
+                new ValueSink() {
+                    @Override
+                    public void apply(int value) {
+                        Prefs.setCenterOffsetDp(MainActivity.this, value);
                         restartHud();
                     }
                 }));
@@ -184,7 +214,11 @@ public class MainActivity extends Activity {
                 + "\nMay change system settings: " + (writable ? "yes" : "no")
                 + "\nHiOS panel: "
                 + (Settings.System.getInt(getContentResolver(), "disable_volume_dialog", 0) != 0
-                ? "replaced" : "still default"));
+                ? "replaced" : "still default")
+                + "\nLast volume trigger: " + HudService.lastTrigger);
+        if (side != null) {
+            side.setText("Side: " + (Prefs.sideLeft(this) ? "left" : "right") + " - tap to switch");
+        }
     }
 
     /**

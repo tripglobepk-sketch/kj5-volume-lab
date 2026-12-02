@@ -51,6 +51,9 @@ shell) and HiOS is back.
 
 ## Settings
 
-Open **Glass Volume** in the app drawer: floating-window permission, width, bottom offset,
-auto-hide delay, opacity, haptics and an optional backdrop blur (Android 12+; only takes
-effect if the ROM implements window blur).
+Open **Glass Volume** in the app drawer: floating-window permission, which side the pill sits
+on (right by default — the side of the volume keys), width and height of the capsule, distance
+from the edge, vertical offset, auto-hide delay, opacity, haptics and an optional backdrop
+blur (Android 12+; only takes effect if the ROM implements window blur). The screen also shows
+the source of the last volume trigger (`broadcast`, `settings`, `poll`), which is how we tell
+whether the ROM needs the polling path.
